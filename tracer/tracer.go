@@ -511,6 +511,7 @@ func loadAllMaps(coll *cebpf.CollectionSpec, cfg *Config,
 		adaption[mapName] = 1 << uint32(exeIDToStackDeltasSize+cfg.MapScaleFactor)
 	}
 
+	mapsToLoad := make(map[string]*cebpf.MapSpec, len(coll.Maps))
 	for mapName, mapSpec := range coll.Maps {
 		if mapName == "sched_times" && cfg.OffCPUThreshold == 0 {
 			// Off CPU Profiling is disabled. So do not load this map.
@@ -520,13 +521,21 @@ func loadAllMaps(coll *cebpf.CollectionSpec, cfg *Config,
 			log.Debugf("Size of eBPF map %s: %v", mapName, newSize)
 			mapSpec.MaxEntries = newSize
 		}
-		ebpfMap, err := cebpf.NewMap(mapSpec)
-		if err != nil {
-			return fmt.Errorf("failed to load %s: %v", mapName, err)
-		}
-		ebpfMaps[mapName] = ebpfMap
+		mapsToLoad[mapName] = mapSpec
 	}
 
+	// Variables are serialized into data-section maps by the collection loader.
+	mapsOnly := coll.Copy()
+	mapsOnly.Programs = nil
+	mapsOnly.Maps = mapsToLoad
+	loaded, err := cebpf.NewCollection(mapsOnly)
+	if err != nil {
+		return fmt.Errorf("failed to load maps: %v", err)
+	}
+	defer loaded.Close()
+	for mapName := range loaded.Maps {
+		ebpfMaps[mapName] = loaded.DetachMap(mapName)
+	}
 	return nil
 }
 
